@@ -344,23 +344,45 @@ describe("applyBambuCliQuirks", () => {
     expect(await applyBambuCliQuirks(file, slots, { processLoaded: true, flavor: "bambu" })).toBeNull();
   });
 
-  it("passes colors when every slot has one, including when the preset names differ", async () => {
+  const mixed: ProfileJson[] = [slots[0], { name: "Bambu PETG HF @BBL P3C", filament_colour: ["#000000"] }];
+
+  it("passes no colors when the presets differ: the CLI keeps the tower and the project's flush volumes", async () => {
+    // The behaviour before Nozzle Manual existed, for every non-H3C and
+    // auto-mapped multi-colour slice.
     const file = await project("BambuStudio-02.09.02.62");
-    const mixed: ProfileJson[] = [slots[0], { name: "Bambu PETG HF @BBL P3C", filament_colour: ["#000000"] }];
-    expect(await applyBambuCliQuirks(file, mixed, { processLoaded: true, flavor: "bambu" })).toEqual([
-      "#BB3D43",
-      "#000000",
-    ]);
-    expect(await application(file)).toContain("BambuStudio-02.09.02.62");
+    expect(await applyBambuCliQuirks(file, mixed, { processLoaded: true, flavor: "bambu" })).toBeNull();
+    expect(
+      await applyBambuCliQuirks(file, mixed, { processLoaded: true, flavor: "bambu", nozzleManual: false }),
+    ).toBeNull();
     expect(sharePresetName(slots)).toBe(true);
     expect(sharePresetName(mixed)).toBe(false);
     expect(sharePresetName([slots[0]])).toBe(false);
   });
 
-  it("passes no colors when any slot has no colour, even if the names differ", async () => {
+  it("passes the colors of differing presets only with filament map mode Nozzle Manual", async () => {
     const file = await project("BambuStudio-02.09.02.62");
-    const mixed: ProfileJson[] = [slots[0], { name: "Bambu TPU 2.85 @BBL H3C" }];
-    expect(await applyBambuCliQuirks(file, mixed, { processLoaded: true, flavor: "bambu" })).toBeNull();
+    expect(
+      await applyBambuCliQuirks(file, mixed, { processLoaded: true, flavor: "bambu", nozzleManual: true }),
+    ).toEqual(["#BB3D43", "#000000"]);
+    expect(await application(file)).toContain("BambuStudio-02.09.02.62");
+  });
+
+  it("passes no Nozzle Manual colors on the OrcaSlicer image or to an old project it may not stamp", async () => {
+    const file = await project("BambuStudio-01.10.01.50");
+    expect(
+      await applyBambuCliQuirks(file, mixed, { processLoaded: true, flavor: "orca", nozzleManual: true }),
+    ).toBeNull();
+    expect(
+      await applyBambuCliQuirks(file, mixed, { processLoaded: false, flavor: "bambu", nozzleManual: true }),
+    ).toBeNull();
+  });
+
+  it("passes no colors when any slot has no colour, even with Nozzle Manual", async () => {
+    const file = await project("BambuStudio-02.09.02.62");
+    const noColour: ProfileJson[] = [slots[0], { name: "Bambu TPU 2.85 @BBL H3C" }];
+    expect(
+      await applyBambuCliQuirks(file, noColour, { processLoaded: true, flavor: "bambu", nozzleManual: true }),
+    ).toBeNull();
   });
 
   it("rewrites an unreadable Application stamp to 2.0.0, then passes the colors", async () => {

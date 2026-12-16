@@ -99,22 +99,22 @@
                   "filamentMapMode": {
                     "type": "string",
                     "example": "Nozzle Manual",
-                    "description": "H3C nozzle rack, Bambu Studio 02.09.02.65. The only accepted value is \"Nozzle Manual\", passed as --filament-map-mode. Leave filamentMap unset on this path (optional)"
+                    "description": "H3C nozzle rack, Bambu Studio 02.09.02.65. The only accepted value is \"Nozzle Manual\", passed as --filament-map-mode. Leave filamentMap unset on this path. Needs the printer's nozzle count and nozzle volume types, from extruderNozzleCount and extruderNozzleVolumeType or from the printer profile's extruder_nozzle_count and extruder_nozzle_volume_type; without them the slice is a 400 (optional)"
                   },
                   "filamentExtruderMap": {
                     "type": "string",
                     "example": "1,1",
-                    "description": "One 1-based extruder id per filament. Passed as --filament-map. Bambu Studio has no --filament-extruder-map (optional, required with filamentMapMode)"
+                    "description": "One 1-based extruder id per filament, from 1 to the printer's extruder count. Passed as --filament-map. Bambu Studio has no --filament-extruder-map (optional, required with filamentMapMode)"
                   },
                   "filamentNozzleMap": {
                     "type": "string",
                     "example": "1,8",
-                    "description": "One hotend index per filament, passed as --filament-nozzle-map (filament_nozzle_map). Same length as the filament profiles (optional, required with filamentMapMode)"
+                    "description": "One hotend index per filament, below the printer's nozzle count, passed as --filament-nozzle-map (filament_nozzle_map). Same length as the filament profiles (optional, required with filamentMapMode)"
                   },
                   "filamentVolumeMap": {
                     "type": "string",
                     "example": "0,4",
-                    "description": "One NozzleVolumeType per filament, passed as --filament-volume-map. 0 Standard, 1 High Flow, 2 Hybrid, 3 TPU High Flow, 4 TPU285, 5 E3D High Flow (optional, required with filamentMapMode)"
+                    "description": "One NozzleVolumeType per filament, passed as --filament-volume-map. 0 Standard, 1 High Flow, 2 Hybrid, 3 TPU High Flow, 4 TPU285, 5 E3D High Flow. Values outside 0-5 are a 400 (optional, required with filamentMapMode)"
                   }
                 }
               }
@@ -264,22 +264,22 @@
                   "filamentMapMode": {
                     "type": "string",
                     "example": "Nozzle Manual",
-                    "description": "H3C nozzle rack, Bambu Studio 02.09.02.65. The only accepted value is \"Nozzle Manual\", passed as --filament-map-mode. Leave filamentMap unset on this path (optional)"
+                    "description": "H3C nozzle rack, Bambu Studio 02.09.02.65. The only accepted value is \"Nozzle Manual\", passed as --filament-map-mode. Leave filamentMap unset on this path. Needs the printer's nozzle count and nozzle volume types, from extruderNozzleCount and extruderNozzleVolumeType or from the printer profile's extruder_nozzle_count and extruder_nozzle_volume_type; without them the slice is a 400 (optional)"
                   },
                   "filamentExtruderMap": {
                     "type": "string",
                     "example": "1,1",
-                    "description": "One 1-based extruder id per filament. Passed as --filament-map. Bambu Studio has no --filament-extruder-map (optional, required with filamentMapMode)"
+                    "description": "One 1-based extruder id per filament, from 1 to the printer's extruder count. Passed as --filament-map. Bambu Studio has no --filament-extruder-map (optional, required with filamentMapMode)"
                   },
                   "filamentNozzleMap": {
                     "type": "string",
                     "example": "1,8",
-                    "description": "One hotend index per filament, passed as --filament-nozzle-map (filament_nozzle_map). Same length as the filament profiles (optional, required with filamentMapMode)"
+                    "description": "One hotend index per filament, below the printer's nozzle count, passed as --filament-nozzle-map (filament_nozzle_map). Same length as the filament profiles (optional, required with filamentMapMode)"
                   },
                   "filamentVolumeMap": {
                     "type": "string",
                     "example": "0,4",
-                    "description": "One NozzleVolumeType per filament, passed as --filament-volume-map. 0 Standard, 1 High Flow, 2 Hybrid, 3 TPU High Flow, 4 TPU285, 5 E3D High Flow (optional, required with filamentMapMode)"
+                    "description": "One NozzleVolumeType per filament, passed as --filament-volume-map. 0 Standard, 1 High Flow, 2 Hybrid, 3 TPU High Flow, 4 TPU285, 5 E3D High Flow. Values outside 0-5 are a 400 (optional, required with filamentMapMode)"
                   }
                 }
               }

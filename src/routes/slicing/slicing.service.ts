@@ -210,7 +210,10 @@ export async function sliceModel(
         filaments.push(p);
       }
     }
-    nozzleManual = parseNozzleManual(settings, filamentPaths.length);
+    nozzleManual = parseNozzleManual(settings, filamentPaths.length, {
+      rack: nozzleRack,
+      printerProfile: printer?.profile,
+    });
   } catch (error) {
     await fs.rm(workdir, { recursive: true, force: true });
     throw error;
@@ -220,6 +223,7 @@ export async function sliceModel(
   // Bambu Studio CLI only; the OrcaSlicer image slices as it always did.
   const colors = await applyBambuCliQuirks(inPath, filaments.map((f) => f.profile), {
     processLoaded: Boolean(printerPath && presetPath),
+    nozzleManual: nozzleManual !== undefined,
   });
 
   const args = buildSliceArgs({
@@ -868,19 +872,82 @@ function integerList(
   return entries;
 }
 
+// NozzleVolumeType (PrintConfig.hpp): 0 Standard, 1 High Flow, 2 Hybrid,
+// 3 TPU High Flow, 4 TPU285, 5 E3D High Flow.
+const MAX_FILAMENT_VOLUME_TYPE = 5;
+
+/**
+ * The nozzles a Nozzle Manual slice is routed onto: hotends per extruder, in
+ * extruder order.
+ */
+export interface NozzleLayout {
+  counts: number[];
+}
+
+/** A profile value that may be a JSON array or a comma/semicolon list. */
+function profileList(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.flatMap((v) => listOf(v));
+  return listOf(raw);
+}
+
+/**
+ * Where the CLI gets `extruder_nozzle_count` and `extruder_nozzle_volume_type`
+ * for a Nozzle Manual slice: the rack sent with the request (which becomes
+ * `--extruder-nozzle-count` / `--extruder-nozzle-volume-type`), else the
+ * printer profile's own keys. The 02.09.02.65 CLI exits with
+ * CLI_INVALID_PARAMS when either is unset, so a slice that has neither is a
+ * 400 here instead of a CLI failure.
+ */
+export function nozzleLayout(
+  rack: NozzleRack | undefined,
+  printerProfile: ProfileJson | undefined,
+): NozzleLayout {
+  if (rack) return { counts: rack.counts };
+  const invalid = (detail: string) =>
+    new AppError(400, "Invalid nozzle manual map", detail);
+  const counts = profileList(printerProfile?.extruder_nozzle_count);
+  const types = profileList(printerProfile?.extruder_nozzle_volume_type);
+  const missing = [
+    counts.length === 0 ? "extruder_nozzle_count" : null,
+    types.length === 0 ? "extruder_nozzle_volume_type" : null,
+  ].filter((k): k is string => k !== null);
+  if (missing.length > 0) {
+    throw invalid(
+      `filamentMapMode "${NOZZLE_MANUAL_MODE}" needs the printer's nozzle count and nozzle volume types, ` +
+        `but the printer profile has no ${missing.join(" or ")}. ` +
+        "Send extruderNozzleCount and extruderNozzleVolumeType, or use a printer profile that sets them.",
+    );
+  }
+  const parsed = counts.map((c) => {
+    if (!/^[1-9]\d*$/.test(c)) {
+      throw invalid(
+        `The printer profile's extruder_nozzle_count must list whole numbers, got "${c.length > 32 ? `${c.slice(0, 32)}…` : c}"`,
+      );
+    }
+    return Number(c);
+  });
+  return { counts: parsed };
+}
+
 /**
  * Parse the H3C Nozzle Manual fields, or undefined when none were sent.
  *
  * `filamentCount` is the number of filament profiles loaded for the slice.
  * Each list must be that long. Anything else is a 400: a mode other than
  * "Nozzle Manual", a token that is not an integer, a list of the wrong
- * length, or a dual-nozzle `filamentMap` sent alongside this mode. The
- * returned tokens are what `buildSliceArgs` joins with commas; the raw
- * string is never placed on the command line.
+ * length, or a dual-nozzle `filamentMap` sent alongside this mode.
+ *
+ * The values are range-checked against the printer's nozzles (`hardware`:
+ * the request's rack, else the printer profile; see `nozzleLayout`):
+ * extruder ids 1..extruder count, nozzle indexes below the nozzle count,
+ * volume types 0-5. No nozzle data at all is a 400 too. The returned tokens
+ * are what `buildSliceArgs` joins with commas; the raw string is never placed
+ * on the command line.
  */
 export function parseNozzleManual(
   settings: SlicingSettings,
   filamentCount: number,
+  hardware: { rack?: NozzleRack; printerProfile?: ProfileJson } = {},
 ): NozzleManualMap | undefined {
   const modeBlank = isBlank(settings.filamentMapMode);
   const listsBlank =
@@ -926,6 +993,30 @@ export function parseNozzleManual(
       `filamentExtruderMap, filamentNozzleMap and filamentVolumeMap must each have ${filamentCount} entries, one per filament, got ${extruders.length}, ${nozzles.length} and ${volumes.length}`,
     );
   }
+  volumes.forEach((v, i) => {
+    if (Number(v) > MAX_FILAMENT_VOLUME_TYPE) {
+      throw invalid(
+        `filamentVolumeMap entry ${i + 1} is ${v}; volume types run from 0 to ${MAX_FILAMENT_VOLUME_TYPE} (0 Standard, 1 High Flow, 2 Hybrid, 3 TPU High Flow, 4 TPU285, 5 E3D High Flow)`,
+      );
+    }
+  });
+  const layout = nozzleLayout(hardware.rack, hardware.printerProfile);
+  const extruderCount = layout.counts.length;
+  const nozzleCount = layout.counts.reduce((a, b) => a + b, 0);
+  extruders.forEach((e, i) => {
+    if (Number(e) > extruderCount) {
+      throw invalid(
+        `filamentExtruderMap entry ${i + 1} is extruder ${e}, but the printer has ${extruderCount} extruder${extruderCount === 1 ? "" : "s"} (ids 1 to ${extruderCount})`,
+      );
+    }
+  });
+  nozzles.forEach((n, i) => {
+    if (Number(n) >= nozzleCount) {
+      throw invalid(
+        `filamentNozzleMap entry ${i + 1} is nozzle ${n}, but the printer has ${nozzleCount} nozzle${nozzleCount === 1 ? "" : "s"}, so indexes must be below ${nozzleCount}`,
+      );
+    }
+  });
   return { extruders, nozzles, volumes };
 }
 

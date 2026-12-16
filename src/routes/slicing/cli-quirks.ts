@@ -13,8 +13,8 @@
  *    from those colors, which is what the GUI does whenever presets or
  *    colors change (auto_calculate_flush defaults to "all"). A multi-filament
  *    H3C slice whose presets differ (PETG + TPU) needs the same flag: the
- *    02.09.02.65 CLI crashes without it. Colours are passed whenever every
- *    slot has one.
+ *    02.09.02.65 CLI crashes without it. So colours go with a shared preset
+ *    name, or with filament map mode "Nozzle Manual", and nothing else.
  *
  * 2. Pre-2.0 projects lose tree supports. A project saved by BambuStudio
  *    < 2.0.0 runs the CLI's "keep old params" conversion after the loaded
@@ -130,8 +130,9 @@ export function stampLegacyBambuVersion(modelXml: string): string | null {
 /**
  * Whether every loaded filament preset has the same name: the case the CLI
  * turns the prime tower off for ("map all the filaments to the same one",
- * keyed on each loaded preset's name). Colours are passed whenever every
- * slot has one, including when the names differ.
+ * keyed on each loaded preset's name). Outside Nozzle Manual this is the only
+ * case colours are passed. They also make the CLI recompute the project's
+ * flush volumes, which every other slice keeps as the project stores them.
  */
 export function sharePresetName(profiles: ProfileJson[]): boolean {
   return profiles.length > 1 && new Set(profiles.map((p) => p.name)).size === 1;
@@ -183,11 +184,13 @@ export function bambuCliQuirksApply(flavor: string | undefined): boolean {
  *
  * A pre-2.0 project sliced with a loaded process preset is stamped as 2.0.0
  * first, so the CLI's old-params conversion doesn't undo its supports. Only
- * then are the slot colors passed whenever every slot has one. That keeps the
- * prime tower when the presets share a name, and it keeps a multi-filament
- * H3C slice (presets that differ) from crashing. A tower on a project that
- * is still pre-2.0 gets the legacy shape and can run off the bed, so colours
- * stay off until the stamp lands. Both are best-effort: when either can't be
+ * then are the slot colors passed, and only in two cases: the presets share a
+ * name (which keeps the prime tower), or the slice is a Nozzle Manual H3C
+ * slice (`nozzleManual`), whose differing presets crash the 02.09.02.65 CLI
+ * without them. Every other multi-colour slice, auto-mapped or not, gets no
+ * colours and keeps the flush volumes the project stores. A tower on a
+ * project that is still pre-2.0 gets the legacy shape and can run off the
+ * bed, so colours stay off until the stamp lands. Both are best-effort: when either can't be
  * done, or the slicer is not BambuStudio, the slice runs exactly as it did
  * before. Colors only ever go with a 3MF; the CLI rejects the flag for other
  * model types.
@@ -195,7 +198,11 @@ export function bambuCliQuirksApply(flavor: string | undefined): boolean {
 export async function applyBambuCliQuirks(
   inPath: string,
   filamentProfiles: ProfileJson[],
-  { processLoaded, flavor }: { processLoaded: boolean; flavor?: string },
+  {
+    processLoaded,
+    flavor,
+    nozzleManual = false,
+  }: { processLoaded: boolean; flavor?: string; nozzleManual?: boolean },
 ): Promise<string[] | null> {
   if (!bambuCliQuirksApply(flavor ?? process.env.SLICER_FLAVOR) || !inPath.toLowerCase().endsWith(".3mf")) {
     return null;
@@ -214,6 +221,7 @@ export async function applyBambuCliQuirks(
     console.warn(`Could not check the project's BambuStudio version: ${(err as Error).message}`);
   }
   if (legacyUnstamped) return null;
+  if (!nozzleManual && !sharePresetName(filamentProfiles)) return null;
   return filamentColours(filamentProfiles);
 }
 

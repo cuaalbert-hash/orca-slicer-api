@@ -3,6 +3,14 @@
 # it. Bambu Studio publishes no arm64 AppImage. The image that runs today,
 # ghcr.io/maziggy/bambu-studio-api, is linux/amd64 and already runs on that
 # Mac under emulation. This image is the same architecture.
+#
+# Tags: every push gets :<commit sha>. The :h3c tag the print farm pulls is
+# moved only by a push (or a manual run) on bambuddy/profile-resolver, never
+# by a feature branch or a pull request. A pull request builds the image to
+# prove it still builds and pushes nothing.
+#
+# Every third-party action is pinned to a full commit SHA, with the release
+# it was taken from in a comment.
 name: Build Bambu Studio image
 
 on:
@@ -10,44 +18,78 @@ on:
     branches:
       - bambuddy/profile-resolver
       - "cursor/**"
+  pull_request:
+    branches:
+      - bambuddy/profile-resolver
   workflow_dispatch:
 
 permissions:
   contents: read
   packages: write
 
+# One run per ref at a time, so two quick pushes to bambuddy/profile-resolver
+# can't race for :h3c: the second waits, and a newer push replaces any run
+# still waiting, so the last commit pushed is the one :h3c ends on. A running
+# push build is never cancelled half way; pull request builds push nothing,
+# so a newer commit cancels them.
+concurrency:
+  group: bambu-studio-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   IMAGE: ghcr.io/cuaalbert-hash/bambu-studio-api
+  # The one branch allowed to move :h3c.
+  RELEASE_REF: refs/heads/bambuddy/profile-resolver
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Choose tags
+        id: tags
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            echo "push=false" >> "$GITHUB_OUTPUT"
+            echo "tags=${IMAGE}:pr-${SHA}" >> "$GITHUB_OUTPUT"
+            echo "Pull request: build only, nothing is pushed"
+            exit 0
+          fi
+          echo "push=true" >> "$GITHUB_OUTPUT"
+          TAGS="${IMAGE}:${SHA}"
+          if [ "$REF" = "$RELEASE_REF" ]; then
+            TAGS="${TAGS},${IMAGE}:h3c"
+          fi
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+          echo "Pushing: ${TAGS}"
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        if: steps.tags.outputs.push == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
         with:
           context: .
           file: Dockerfile.bambu-studio
-          push: true
+          push: ${{ steps.tags.outputs.push == 'true' }}
           platforms: linux/amd64
           build-args: |
             BAMBU_VERSION=02.09.02.65
-          tags: |
-            ${{ env.IMAGE }}:${{ github.sha }}
-            ${{ env.IMAGE }}:h3c
+          tags: ${{ steps.tags.outputs.tags }}
           provenance: false
           cache-from: type=gha
           cache-to: type=gha,mode=max

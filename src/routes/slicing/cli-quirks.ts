@@ -11,7 +11,10 @@
  *    Its own way out is `--filament-colour`: with more than one distinct
  *    color it keeps the tower. The flag also recomputes the flush volumes
  *    from those colors, which is what the GUI does whenever presets or
- *    colors change (auto_calculate_flush defaults to "all").
+ *    colors change (auto_calculate_flush defaults to "all"). A multi-filament
+ *    H3C slice whose presets differ (PETG + TPU) needs the same flag: the
+ *    02.09.02.65 CLI crashes without it. Colours are passed whenever every
+ *    slot has one.
  *
  * 2. Pre-2.0 projects lose tree supports. A project saved by BambuStudio
  *    < 2.0.0 runs the CLI's "keep old params" conversion after the loaded
@@ -92,7 +95,11 @@ export function legacyBambuVersion(modelXml: string): string | null {
 /**
  * The model XML with a pre-2.0 BambuStudio `Application` stamp raised to
  * 2.0.0, or null when it must stay as it is: not a BambuStudio project,
- * already 2.0+, older than 1.5.9, or a version the CLI cannot read.
+ * already 2.0+, or older than 1.5.9.
+ *
+ * A BambuStudio stamp the CLI cannot parse is raised too. With no version
+ * the CLI cannot clear its old-project gates. A real 2.x stamp is left
+ * unchanged.
  *
  * The CLI gates its old-project conversions on the file version
  * (BambuStudio.cpp, `Semver old_version...`):
@@ -111,7 +118,9 @@ export function stampLegacyBambuVersion(modelXml: string): string | null {
   if (legacyBambuVersion(modelXml) === null) return null;
   const m = APPLICATION_RE.exec(modelXml);
   const version = m ? parseBambuVersion(m[3]) : null;
-  if (version === null || below(version, [1, 5, 9])) return null;
+  // Unparseable (version === null): raise it. A real version older than
+  // 1.5.9 stays, so translate_old still runs. A real 2.x never gets here.
+  if (version !== null && below(version, [1, 5, 9])) return null;
   return modelXml.replace(
     APPLICATION_RE,
     (_all, open: string, app: string, _version, close: string) => `${open}${app}${LEGACY_STAMP}${close}`,
@@ -119,11 +128,10 @@ export function stampLegacyBambuVersion(modelXml: string): string | null {
 }
 
 /**
- * Whether every loaded filament preset has the same name: the one case the
- * CLI turns the prime tower off for ("map all the filaments to the same one",
- * keyed on each loaded preset's name). Only then are the colors passed. They
- * also make the CLI recompute the project's flush volumes, which every other
- * slice keeps as the project stores them.
+ * Whether every loaded filament preset has the same name: the case the CLI
+ * turns the prime tower off for ("map all the filaments to the same one",
+ * keyed on each loaded preset's name). Colours are passed whenever every
+ * slot has one, including when the names differ.
  */
 export function sharePresetName(profiles: ProfileJson[]): boolean {
   return profiles.length > 1 && new Set(profiles.map((p) => p.name)).size === 1;
@@ -175,11 +183,14 @@ export function bambuCliQuirksApply(flavor: string | undefined): boolean {
  *
  * A pre-2.0 project sliced with a loaded process preset is stamped as 2.0.0
  * first, so the CLI's old-params conversion doesn't undo its supports. Only
- * then are the slot colors passed, which keeps the prime tower: a tower on a
- * project that is still pre-2.0 gets the legacy shape and can run off the
- * bed. Both are best-effort: when either can't be done, or the slicer is not
- * BambuStudio, the slice runs exactly as it did before. Colors only ever go
- * with a 3MF; the CLI rejects the flag for other model types.
+ * then are the slot colors passed whenever every slot has one. That keeps the
+ * prime tower when the presets share a name, and it keeps a multi-filament
+ * H3C slice (presets that differ) from crashing. A tower on a project that
+ * is still pre-2.0 gets the legacy shape and can run off the bed, so colours
+ * stay off until the stamp lands. Both are best-effort: when either can't be
+ * done, or the slicer is not BambuStudio, the slice runs exactly as it did
+ * before. Colors only ever go with a 3MF; the CLI rejects the flag for other
+ * model types.
  */
 export async function applyBambuCliQuirks(
   inPath: string,
@@ -202,7 +213,7 @@ export async function applyBambuCliQuirks(
     legacyUnstamped = true;
     console.warn(`Could not check the project's BambuStudio version: ${(err as Error).message}`);
   }
-  if (legacyUnstamped || !sharePresetName(filamentProfiles)) return null;
+  if (legacyUnstamped) return null;
   return filamentColours(filamentProfiles);
 }
 

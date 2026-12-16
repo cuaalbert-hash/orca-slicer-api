@@ -94,6 +94,7 @@ export async function sliceModel(
   let inPath: string;
   let inputDir: string;
   let outputDir: string;
+  let nozzleManual: NozzleManualMap | undefined;
   try {
     workdir = await fs.mkdtemp(path.join(os.tmpdir(), "slice-"));
     inputDir = path.join(workdir, "input");
@@ -209,6 +210,7 @@ export async function sliceModel(
         filaments.push(p);
       }
     }
+    nozzleManual = parseNozzleManual(settings, filamentPaths.length);
   } catch (error) {
     await fs.rm(workdir, { recursive: true, force: true });
     throw error;
@@ -223,6 +225,7 @@ export async function sliceModel(
   const args = buildSliceArgs({
     settings,
     filamentMap,
+    nozzleManual,
     nozzleVolumeType,
     nozzleRack,
     filamentColours: colors ?? undefined,
@@ -510,6 +513,7 @@ function truncate(s: string, max: number): string {
 export function buildSliceArgs(opts: {
   settings: SlicingSettings;
   filamentMap?: string[];
+  nozzleManual?: NozzleManualMap;
   nozzleVolumeType?: string[];
   nozzleRack?: NozzleRack;
   filamentColours?: string[];
@@ -524,6 +528,7 @@ export function buildSliceArgs(opts: {
   const {
     settings,
     filamentMap,
+    nozzleManual,
     nozzleVolumeType,
     nozzleRack,
     remap,
@@ -604,7 +609,33 @@ export function buildSliceArgs(opts: {
     args.push("--old-to-new-filament-map", remap.oldToNew.join(","));
   }
 
-  if (filamentMap && filamentMap.length > 0) {
+  if (nozzleManual) {
+    // H3C / multi-nozzle rack. Flag names checked against Bambu Studio
+    // v02.09.02.65 src/BambuStudio.cpp (the Nozzle Manual argv around the
+    // debug setup, and the guard that exits CLI_INVALID_PARAMS unless
+    // filament_map, filament_nozzle_map, filament_volume_map,
+    // extruder_nozzle_count and extruder_nozzle_volume_type are all set):
+    //   filamentExtruderMap -> --filament-map          (config filament_map,
+    //                           1-based extruder id; there is no
+    //                           --filament-extruder-map)
+    //   filamentMapMode     -> --filament-map-mode     "Nozzle Manual"
+    //                           (PrintConfig.hpp FilamentMapMode enum key;
+    //                           "Manual" is the dual-nozzle mode and is not
+    //                           written on this path)
+    //   filamentNozzleMap   -> --filament-nozzle-map   (config filament_nozzle_map,
+    //                           integers as sent)
+    //   filamentVolumeMap   -> --filament-volume-map   (config filament_volume_map,
+    //                           NozzleVolumeType: 0 Standard, 1 High Flow,
+    //                           2 Hybrid, 3 TPU High Flow, 4 TPU285,
+    //                           5 E3D High Flow)
+    // Integer lists are joined with ",". The CLI's own sample uses commas;
+    // a ";" on an enum list crashes 02.09.02.62 and .65, so it is never
+    // written. Values are argv entries to spawn(), not a shell command.
+    args.push("--filament-map", nozzleManual.extruders.join(","));
+    args.push("--filament-map-mode", "Nozzle Manual");
+    args.push("--filament-nozzle-map", nozzleManual.nozzles.join(","));
+    args.push("--filament-volume-map", nozzleManual.volumes.join(","));
+  } else if (filamentMap && filamentMap.length > 0) {
     // Dual-nozzle printers: the CLI reads `filament_map` only from this flag
     // (a value in the process config or the 3MF is ignored), and only in
     // Manual mode -- the auto modes regroup the filaments themselves.
@@ -774,6 +805,128 @@ export function parseFilamentMap(
     }
   }
   return entries;
+}
+
+/**
+ * Nozzle Manual routing for a multi-nozzle rack (H3C). The integers are the
+ * ones the CLI receives, with no renumbering.
+ */
+export interface NozzleManualMap {
+  extruders: string[];
+  nozzles: string[];
+  volumes: string[];
+}
+
+const NOZZLE_MANUAL_MODE = "Nozzle Manual";
+
+function isBlank(raw: unknown): boolean {
+  return raw === undefined || raw === null || String(raw).trim() === "";
+}
+
+function listBlank(raw: unknown): boolean {
+  if (isBlank(raw)) return true;
+  return (
+    String(raw)
+      .split(/[,;]/)
+      .map((e) => e.trim())
+      .filter((e) => e.length > 0).length === 0
+  );
+}
+
+function integerList(
+  raw: unknown,
+  field: string,
+  allowZero: boolean,
+): string[] {
+  const invalid = (detail: string) =>
+    new AppError(400, "Invalid nozzle manual map", detail);
+  if (isBlank(raw)) {
+    throw invalid(
+      `${field} is required with filamentMapMode "${NOZZLE_MANUAL_MODE}"`,
+    );
+  }
+  const entries = String(raw)
+    .split(/[,;]/)
+    .map((e) => e.trim())
+    .filter((e) => e.length > 0);
+  if (entries.length === 0) {
+    throw invalid(
+      `${field} is required with filamentMapMode "${NOZZLE_MANUAL_MODE}"`,
+    );
+  }
+  const pattern = allowZero ? /^(0|[1-9][0-9]*)$/ : /^[1-9][0-9]*$/;
+  for (const e of entries) {
+    if (!pattern.test(e)) {
+      const shown = e.length > 32 ? `${e.slice(0, 32)}…` : e;
+      throw invalid(
+        allowZero
+          ? `${field} must be a comma-separated list of integers, got "${shown}"`
+          : `${field} must be a comma-separated list of 1-based extruder ids, got "${shown}"`,
+      );
+    }
+  }
+  return entries;
+}
+
+/**
+ * Parse the H3C Nozzle Manual fields, or undefined when none were sent.
+ *
+ * `filamentCount` is the number of filament profiles loaded for the slice.
+ * Each list must be that long. Anything else is a 400: a mode other than
+ * "Nozzle Manual", a token that is not an integer, a list of the wrong
+ * length, or a dual-nozzle `filamentMap` sent alongside this mode. The
+ * returned tokens are what `buildSliceArgs` joins with commas; the raw
+ * string is never placed on the command line.
+ */
+export function parseNozzleManual(
+  settings: SlicingSettings,
+  filamentCount: number,
+): NozzleManualMap | undefined {
+  const modeBlank = isBlank(settings.filamentMapMode);
+  const listsBlank =
+    listBlank(settings.filamentExtruderMap) &&
+    listBlank(settings.filamentNozzleMap) &&
+    listBlank(settings.filamentVolumeMap);
+  if (modeBlank && listsBlank) return undefined;
+
+  const invalid = (detail: string) =>
+    new AppError(400, "Invalid nozzle manual map", detail);
+  const mode = isBlank(settings.filamentMapMode)
+    ? ""
+    : String(settings.filamentMapMode).trim();
+  if (mode !== NOZZLE_MANUAL_MODE) {
+    throw invalid(`filamentMapMode must be "${NOZZLE_MANUAL_MODE}"`);
+  }
+  if (parseFilamentMap(settings)) {
+    throw invalid(
+      "Leave filamentMap unset. Nozzle Manual reads the extruder id from filamentExtruderMap.",
+    );
+  }
+  const extruders = integerList(
+    settings.filamentExtruderMap,
+    "filamentExtruderMap",
+    false,
+  );
+  const nozzles = integerList(
+    settings.filamentNozzleMap,
+    "filamentNozzleMap",
+    true,
+  );
+  const volumes = integerList(
+    settings.filamentVolumeMap,
+    "filamentVolumeMap",
+    true,
+  );
+  if (
+    extruders.length !== filamentCount ||
+    nozzles.length !== filamentCount ||
+    volumes.length !== filamentCount
+  ) {
+    throw invalid(
+      `filamentExtruderMap, filamentNozzleMap and filamentVolumeMap must each have ${filamentCount} entries, one per filament, got ${extruders.length}, ${nozzles.length} and ${volumes.length}`,
+    );
+  }
+  return { extruders, nozzles, volumes };
 }
 
 // The flows the CLI's `nozzle_volume_type` takes in both BambuStudio and

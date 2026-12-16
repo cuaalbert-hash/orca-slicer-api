@@ -93,14 +93,33 @@ FROM ubuntu:22.04
 # NodeSource's nodejs package bundles npm and corepack. The image runs only
 # "node app/dist/index.js", so they come out: less to scan and to patch
 # (bambuddy#3530). test_e2e.sh starts vitest with node for the same reason.
-RUN apt-get update \
+#
+# apt-get update retries because security.ubuntu.com occasionally publishes a
+# Packages.gz whose size is one byte off the Release file while a mirror
+# syncs ("File has unexpected size ... Mirror sync in progress?"). One such
+# mismatch fails the whole image build.
+RUN set -e; \
+    apt_update() { \
+      n=0; \
+      until apt-get update; do \
+        n=$((n + 1)); \
+        if [ "$n" -ge 5 ]; then \
+          echo "apt-get update failed after ${n} attempts" >&2; \
+          exit 1; \
+        fi; \
+        echo "apt-get update failed, retry ${n}/5" >&2; \
+        rm -rf /var/lib/apt/lists/*; \
+        sleep 20; \
+      done; \
+    }; \
+    apt_update \
     && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
        curl ca-certificates gnupg \
     && mkdir -p /etc/apt/keyrings \
     && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
     && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list \
-    && apt-get update \
+    && apt_update \
     && apt-get install -y --no-install-recommends \
        nodejs \
        libgl1 libgl1-mesa-dri libegl1 libopengl0 libglu1-mesa libosmesa6 \

@@ -95,6 +95,26 @@
                     "type": "string",
                     "example": "1,2",
                     "description": "Dual-nozzle printers only: the 1-based extruder each filament prints from, one id per filament in plate order, comma- or semicolon-separated. Passed to the CLI as --filament-map with --filament-map-mode Manual. Omit it to keep the slicer's default grouping (optional)"
+                  },
+                  "filamentMapMode": {
+                    "type": "string",
+                    "example": "Nozzle Manual",
+                    "description": "H3C nozzle rack, Bambu Studio 02.09.02.65. The only accepted value is \"Nozzle Manual\", passed as --filament-map-mode. Leave filamentMap unset on this path (optional)"
+                  },
+                  "filamentExtruderMap": {
+                    "type": "string",
+                    "example": "1,1",
+                    "description": "One 1-based extruder id per filament. Passed as --filament-map. Bambu Studio has no --filament-extruder-map (optional, required with filamentMapMode)"
+                  },
+                  "filamentNozzleMap": {
+                    "type": "string",
+                    "example": "1,8",
+                    "description": "One hotend index per filament, passed as --filament-nozzle-map (filament_nozzle_map). Same length as the filament profiles (optional, required with filamentMapMode)"
+                  },
+                  "filamentVolumeMap": {
+                    "type": "string",
+                    "example": "0,4",
+                    "description": "One NozzleVolumeType per filament, passed as --filament-volume-map. 0 Standard, 1 High Flow, 2 Hybrid, 3 TPU High Flow, 4 TPU285, 5 E3D High Flow (optional, required with filamentMapMode)"
                   }
                 }
               }
@@ -240,6 +260,26 @@
                     "type": "string",
                     "example": "1,2",
                     "description": "Dual-nozzle printers only: the 1-based extruder each filament prints from, one id per filament in plate order, comma- or semicolon-separated. Passed to the CLI as --filament-map with --filament-map-mode Manual. Omit it to keep the slicer's default grouping (optional)"
+                  },
+                  "filamentMapMode": {
+                    "type": "string",
+                    "example": "Nozzle Manual",
+                    "description": "H3C nozzle rack, Bambu Studio 02.09.02.65. The only accepted value is \"Nozzle Manual\", passed as --filament-map-mode. Leave filamentMap unset on this path (optional)"
+                  },
+                  "filamentExtruderMap": {
+                    "type": "string",
+                    "example": "1,1",
+                    "description": "One 1-based extruder id per filament. Passed as --filament-map. Bambu Studio has no --filament-extruder-map (optional, required with filamentMapMode)"
+                  },
+                  "filamentNozzleMap": {
+                    "type": "string",
+                    "example": "1,8",
+                    "description": "One hotend index per filament, passed as --filament-nozzle-map (filament_nozzle_map). Same length as the filament profiles (optional, required with filamentMapMode)"
+                  },
+                  "filamentVolumeMap": {
+                    "type": "string",
+                    "example": "0,4",
+                    "description": "One NozzleVolumeType per filament, passed as --filament-volume-map. 0 Standard, 1 High Flow, 2 Hybrid, 3 TPU High Flow, 4 TPU285, 5 E3D High Flow (optional, required with filamentMapMode)"
                   }
                 }
               }

@@ -110,9 +110,12 @@ describe("stampLegacyBambuVersion", () => {
     expect(legacyBambuVersion(model("BambuStudio-2.0"))).toBeNull();
   });
 
-  it("treats a version the CLI cannot read as old, and never stamps it", () => {
+  it("treats a version the CLI cannot read as old, and rewrites it to 2.0.0", () => {
     expect(legacyBambuVersion(model("BambuStudio-dev"))).toBe("BambuStudio-dev");
-    expect(stampLegacyBambuVersion(model("BambuStudio-dev"))).toBeNull();
+    expect(stampLegacyBambuVersion(model("BambuStudio-dev"))).toBe(
+      model("BambuStudio-02.00.00.00"),
+    );
+    expect(parseBambuVersion("dev")).toBeNull();
   });
 
   it("stamps from 1.5.9 up", () => {
@@ -341,18 +344,38 @@ describe("applyBambuCliQuirks", () => {
     expect(await applyBambuCliQuirks(file, slots, { processLoaded: true, flavor: "bambu" })).toBeNull();
   });
 
-  it("passes no colors when the presets differ: the CLI keeps the tower and the project's flush volumes", async () => {
+  it("passes colors when every slot has one, including when the preset names differ", async () => {
     const file = await project("BambuStudio-02.09.02.62");
     const mixed: ProfileJson[] = [slots[0], { name: "Bambu PETG HF @BBL P3C", filament_colour: ["#000000"] }];
-    expect(await applyBambuCliQuirks(file, mixed, { processLoaded: true, flavor: "bambu" })).toBeNull();
+    expect(await applyBambuCliQuirks(file, mixed, { processLoaded: true, flavor: "bambu" })).toEqual([
+      "#BB3D43",
+      "#000000",
+    ]);
+    expect(await application(file)).toContain("BambuStudio-02.09.02.62");
     expect(sharePresetName(slots)).toBe(true);
     expect(sharePresetName(mixed)).toBe(false);
     expect(sharePresetName([slots[0]])).toBe(false);
   });
 
-  it("passes no colors to a project whose version the CLI cannot read", async () => {
+  it("passes no colors when any slot has no colour, even if the names differ", async () => {
+    const file = await project("BambuStudio-02.09.02.62");
+    const mixed: ProfileJson[] = [slots[0], { name: "Bambu TPU 2.85 @BBL H3C" }];
+    expect(await applyBambuCliQuirks(file, mixed, { processLoaded: true, flavor: "bambu" })).toBeNull();
+  });
+
+  it("rewrites an unreadable Application stamp to 2.0.0, then passes the colors", async () => {
     const file = await project("BambuStudio-dev");
-    expect(await applyBambuCliQuirks(file, slots, { processLoaded: true, flavor: "bambu" })).toBeNull();
+    expect(await applyBambuCliQuirks(file, slots, { processLoaded: true, flavor: "bambu" })).toEqual([
+      "#BB3D43",
+      "#000000",
+    ]);
+    expect(await application(file)).toContain("BambuStudio-02.00.00.00");
+  });
+
+  it("leaves an unreadable stamp alone when it may not stamp, and passes no colors", async () => {
+    const file = await project("BambuStudio-dev");
+    expect(await applyBambuCliQuirks(file, slots, { processLoaded: false, flavor: "bambu" })).toBeNull();
+    expect(await application(file)).toContain("BambuStudio-dev");
   });
 
   it("reads the flavor the images set", () => {

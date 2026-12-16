@@ -40,6 +40,19 @@ export interface SlicingSettings {
   // config or the 3MF is echoed into the output and ignored. When this is
   // absent the CLI arguments are exactly what they were without it.
   filamentMap?: string;
+  // H3C nozzle rack (Bambu Studio 02.09.02.65). filamentMapMode is the enum
+  // key "Nozzle Manual" and becomes `--filament-map-mode`. filamentExtruderMap
+  // is one 1-based extruder id per filament and becomes `--filament-map`: the
+  // CLI has no `--filament-extruder-map` (src/BambuStudio.cpp, the Nozzle
+  // Manual argv and the keys it requires). filamentNozzleMap becomes
+  // `--filament-nozzle-map`. filamentVolumeMap becomes `--filament-volume-map`,
+  // a NozzleVolumeType per filament (PrintConfig.hpp: 0 Standard, 4 TPU285).
+  // Each list is comma-separated and the same length as the filament
+  // profiles. The dual-nozzle filamentMap field above stays on mode Manual.
+  filamentMapMode?: string;
+  filamentExtruderMap?: string;
+  filamentNozzleMap?: string;
+  filamentVolumeMap?: string;
   // Printers sold with Standard and High Flow nozzles (everything from P1P up;
   // not the A-series): the flow of the fitted nozzle, one per extruder in
   // extruder order, comma- or semicolon-separated, e.g. "High Flow" or

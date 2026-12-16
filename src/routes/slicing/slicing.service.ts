@@ -89,6 +89,7 @@ export async function sliceModel(
   );
   const nozzleVolumeType = parseNozzleVolumeType(settings);
   const nozzleRack = parseNozzleRack(settings);
+  let cliRack: NozzleRack | undefined = nozzleRack;
 
   let workdir: string;
   let inPath: string;
@@ -214,6 +215,11 @@ export async function sliceModel(
       rack: nozzleRack,
       printerProfile: printer?.profile,
     });
+    // Nozzle Manual with no rack in the request: the CLI still needs the
+    // rack as flags, so take it from the printer profile (nozzleLayout).
+    if (nozzleManual && !cliRack) {
+      cliRack = nozzleLayout(undefined, printer?.profile);
+    }
   } catch (error) {
     await fs.rm(workdir, { recursive: true, force: true });
     throw error;
@@ -231,7 +237,7 @@ export async function sliceModel(
     filamentMap,
     nozzleManual,
     nozzleVolumeType,
-    nozzleRack,
+    nozzleRack: cliRack,
     filamentColours: colors ?? undefined,
     remap,
     noSlice,
@@ -627,7 +633,9 @@ export function buildSliceArgs(opts: {
     //                           "Manual" is the dual-nozzle mode and is not
     //                           written on this path)
     //   filamentNozzleMap   -> --filament-nozzle-map   (config filament_nozzle_map,
-    //                           integers as sent)
+    //                           0-based index into the rack's hotends across
+    //                           all extruders, sent as given; see
+    //                           parseNozzleManual)
     //   filamentVolumeMap   -> --filament-volume-map   (config filament_volume_map,
     //                           NozzleVolumeType: 0 Standard, 1 High Flow,
     //                           2 Hybrid, 3 TPU High Flow, 4 TPU285,
@@ -813,7 +821,8 @@ export function parseFilamentMap(
 
 /**
  * Nozzle Manual routing for a multi-nozzle rack (H3C). The integers are the
- * ones the CLI receives, with no renumbering.
+ * ones the CLI receives, with no renumbering. `nozzles` are 0-based hotend
+ * indexes (see parseNozzleManual).
  */
 export interface NozzleManualMap {
   extruders: string[];
@@ -876,14 +885,6 @@ function integerList(
 // 3 TPU High Flow, 4 TPU285, 5 E3D High Flow.
 const MAX_FILAMENT_VOLUME_TYPE = 5;
 
-/**
- * The nozzles a Nozzle Manual slice is routed onto: hotends per extruder, in
- * extruder order.
- */
-export interface NozzleLayout {
-  counts: number[];
-}
-
 /** A profile value that may be a JSON array or a comma/semicolon list. */
 function profileList(raw: unknown): string[] {
   if (Array.isArray(raw)) return raw.flatMap((v) => listOf(v));
@@ -891,20 +892,24 @@ function profileList(raw: unknown): string[] {
 }
 
 /**
- * Where the CLI gets `extruder_nozzle_count` and `extruder_nozzle_volume_type`
- * for a Nozzle Manual slice: the rack sent with the request (which becomes
- * `--extruder-nozzle-count` / `--extruder-nozzle-volume-type`), else the
- * printer profile's own keys. The 02.09.02.65 CLI exits with
- * CLI_INVALID_PARAMS when either is unset, so a slice that has neither is a
- * 400 here instead of a CLI failure.
+ * The rack a Nozzle Manual slice is routed onto: the one sent with the
+ * request, else one read from the printer profile's `extruder_nozzle_count`
+ * and `extruder_nozzle_volume_type`.
+ *
+ * Either way the rack must reach the CLI as `--extruder-nozzle-count` and
+ * `--extruder-nozzle-volume-type`: the 02.09.02.65 CLI checks those keys on
+ * its command-line config only (BambuStudio.cpp, `m_extra_config.has(...)`
+ * in the Nozzle Manual guard) and exits CLI_INVALID_PARAMS without them,
+ * whatever the loaded printer preset holds. So `sliceModel` passes a rack
+ * read from the profile on as flags. No rack anywhere is a 400 here instead
+ * of that CLI failure.
  */
 export function nozzleLayout(
   rack: NozzleRack | undefined,
   printerProfile: ProfileJson | undefined,
-): NozzleLayout {
-  if (rack) return { counts: rack.counts };
-  const invalid = (detail: string) =>
-    new AppError(400, "Invalid nozzle manual map", detail);
+  flavor: string | undefined = process.env.SLICER_FLAVOR,
+): NozzleRack {
+  if (rack) return rack;
   const counts = profileList(printerProfile?.extruder_nozzle_count);
   const types = profileList(printerProfile?.extruder_nozzle_volume_type);
   const missing = [
@@ -912,21 +917,32 @@ export function nozzleLayout(
     types.length === 0 ? "extruder_nozzle_volume_type" : null,
   ].filter((k): k is string => k !== null);
   if (missing.length > 0) {
-    throw invalid(
+    throw new AppError(
+      400,
+      "Invalid nozzle manual map",
       `filamentMapMode "${NOZZLE_MANUAL_MODE}" needs the printer's nozzle count and nozzle volume types, ` +
         `but the printer profile has no ${missing.join(" or ")}. ` +
         "Send extruderNozzleCount and extruderNozzleVolumeType, or use a printer profile that sets them.",
     );
   }
-  const parsed = counts.map((c) => {
-    if (!/^[1-9]\d*$/.test(c)) {
-      throw invalid(
-        `The printer profile's extruder_nozzle_count must list whole numbers, got "${c.length > 32 ? `${c.slice(0, 32)}…` : c}"`,
+  try {
+    return parseNozzleRack(
+      {
+        extruderNozzleCount: counts.join(","),
+        extruderNozzleVolumeType: types.join(","),
+      },
+      flavor,
+    )!;
+  } catch (err) {
+    if (err instanceof AppError) {
+      throw new AppError(
+        400,
+        "Invalid nozzle manual map",
+        `The printer profile's nozzle data is unusable: ${err.causeMessage ?? err.message}`,
       );
     }
-    return Number(c);
-  });
-  return { counts: parsed };
+    throw err;
+  }
 }
 
 /**
@@ -939,15 +955,27 @@ export function nozzleLayout(
  *
  * The values are range-checked against the printer's nozzles (`hardware`:
  * the request's rack, else the printer profile; see `nozzleLayout`):
- * extruder ids 1..extruder count, nozzle indexes below the nozzle count,
- * volume types 0-5. No nozzle data at all is a 400 too. The returned tokens
+ * extruder ids 1..extruder count, nozzle indexes 0..nozzle count - 1,
+ * volume types 0-5. No nozzle data at all is a 400 too.
+ *
+ * Nozzle indexes are 0-based, as Bambu Studio 02.09.02.65 reads them: the
+ * CLI indexes its hotend list (one entry per hotend, all extruders in order)
+ * with the value directly and refuses `>= nozzle count`
+ * (ToolOrdering.cpp, Nozzle Manual branch of get_recommended_filament_maps;
+ * MultiNozzleUtils.cpp resolve_manual_nozzle_map_to_index). The CLI's own
+ * sample sends "0,0,3,4,1,5,2,6" for 1+6 hotends, and an H3C project saved
+ * by the GUI keeps its TPU285 hotend (the 8th) as 7. On an H3C rack of 9,
+ * hotend 9 is index 8. When any value is not a usable index, the CLI reads
+ * the whole map as grouping keys instead and moves each group to the first
+ * free hotend of the right type, so a filament can print on a hotend nobody
+ * picked. An out-of-range value is refused here rather than left to that. The returned tokens
  * are what `buildSliceArgs` joins with commas; the raw string is never placed
  * on the command line.
  */
 export function parseNozzleManual(
   settings: SlicingSettings,
   filamentCount: number,
-  hardware: { rack?: NozzleRack; printerProfile?: ProfileJson } = {},
+  hardware: { rack?: NozzleRack; printerProfile?: ProfileJson; flavor?: string } = {},
 ): NozzleManualMap | undefined {
   const modeBlank = isBlank(settings.filamentMapMode);
   const listsBlank =
@@ -1000,7 +1028,7 @@ export function parseNozzleManual(
       );
     }
   });
-  const layout = nozzleLayout(hardware.rack, hardware.printerProfile);
+  const layout = nozzleLayout(hardware.rack, hardware.printerProfile, hardware.flavor);
   const extruderCount = layout.counts.length;
   const nozzleCount = layout.counts.reduce((a, b) => a + b, 0);
   extruders.forEach((e, i) => {
@@ -1013,7 +1041,7 @@ export function parseNozzleManual(
   nozzles.forEach((n, i) => {
     if (Number(n) >= nozzleCount) {
       throw invalid(
-        `filamentNozzleMap entry ${i + 1} is nozzle ${n}, but the printer has ${nozzleCount} nozzle${nozzleCount === 1 ? "" : "s"}, so indexes must be below ${nozzleCount}`,
+        `filamentNozzleMap entry ${i + 1} is nozzle ${n}, but the printer has ${nozzleCount} nozzle${nozzleCount === 1 ? "" : "s"}. Indexes are 0-based, so they run from 0 to ${nozzleCount - 1}`,
       );
     }
   });

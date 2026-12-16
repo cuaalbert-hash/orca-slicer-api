@@ -27,6 +27,15 @@ permissions:
   contents: read
   packages: write
 
+# One run per ref at a time, so two quick pushes to bambuddy/profile-resolver
+# can't race for :h3c: the second waits, and a newer push replaces any run
+# still waiting, so the last commit pushed is the one :h3c ends on. A running
+# push build is never cancelled half way; pull request builds push nothing,
+# so a newer commit cancels them.
+concurrency:
+  group: bambu-studio-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   IMAGE: ghcr.io/cuaalbert-hash/bambu-studio-api
   # The one branch allowed to move :h3c.

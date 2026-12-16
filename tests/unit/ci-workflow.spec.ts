@@ -107,6 +107,10 @@ describe("Bambu Studio image workflow", () => {
     }
   });
 
+  it("runs one build per ref at a time, so pushes can't race for :h3c", () => {
+    expect(text).toMatch(/^concurrency:\n {2}group: bambu-studio-image-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}\n/m);
+  });
+
   it("feeds the chosen tags and push flag to the build, and names :h3c nowhere else", () => {
     expect(text).toMatch(/^\s*push: \$\{\{ steps\.tags\.outputs\.push == 'true' \}\}\s*$/m);
     expect(text).toMatch(/^\s*tags: \$\{\{ steps\.tags\.outputs\.tags \}\}\s*$/m);

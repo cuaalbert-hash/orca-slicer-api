@@ -17,21 +17,21 @@ const base = {
 
 const settings = { exportType: "3mf" as const };
 
-// PETG on hotend 1 (Standard) and TPU 2.85 on hotend 8. Print-farm sends
-// these integers; the sidecar does not renumber them.
+// PETG on the 2nd hotend (index 1, Standard) and TPU 2.85 on the 8th (index
+// 7, the TPU285 hotend). The CLI reads these as 0-based indexes; the sidecar
+// does not renumber them.
 const h3c = {
   filamentMapMode: "Nozzle Manual",
   filamentExtruderMap: "1,1",
-  filamentNozzleMap: "1,8",
+  filamentNozzleMap: "1,7",
   filamentVolumeMap: "0,4",
 };
 
-// The H3C: one extruder with nine hotends, the last a TPU285.
+// The H3C rack as print-farm describes it (H3C_VOLUME_TYPES) and as a real
+// H3C project stores it: one extruder, nine hotends, the 8th a TPU285.
+const H3C_VOLUME_TYPES = [...Array(7).fill("Standard"), "TPU285", "Standard"];
 const rack = parseNozzleRack(
-  {
-    extruderNozzleCount: "9",
-    extruderNozzleVolumeType: [...Array(8).fill("Standard"), "TPU285"].join(","),
-  },
+  { extruderNozzleCount: "9", extruderNozzleVolumeType: H3C_VOLUME_TYPES.join(",") },
   "bambu",
 )!;
 const hw = { rack };
@@ -55,7 +55,7 @@ describe("parseNozzleManual", () => {
   it("accepts the H3C lists, including a semicolon separator and a zero volume", () => {
     expect(parseNozzleManual(h3c, 2, hw)).toEqual({
       extruders: ["1", "1"],
-      nozzles: ["1", "8"],
+      nozzles: ["1", "7"],
       volumes: ["0", "4"],
     });
     expect(
@@ -63,7 +63,7 @@ describe("parseNozzleManual", () => {
         {
           filamentMapMode: "  Nozzle Manual  ",
           filamentExtruderMap: "1;1",
-          filamentNozzleMap: " 1 , 8 ",
+          filamentNozzleMap: " 1 , 7 ",
           filamentVolumeMap: "0,4",
         },
         2,
@@ -71,7 +71,7 @@ describe("parseNozzleManual", () => {
       ),
     ).toEqual({
       extruders: ["1", "1"],
-      nozzles: ["1", "8"],
+      nozzles: ["1", "7"],
       volumes: ["0", "4"],
     });
   });
@@ -142,7 +142,7 @@ describe("parseNozzleManual range checks", () => {
     ["a volume type of 6", { filamentVolumeMap: "0,6" }, /filamentVolumeMap entry 2 is 6; volume types run from 0 to 5/],
     ["a huge volume type", { filamentVolumeMap: "99999999999999999999,0" }, /filamentVolumeMap entry 1/],
     ["extruder 2 on a one-extruder printer", { filamentExtruderMap: "1,2" }, /filamentExtruderMap entry 2 is extruder 2, but the printer has 1 extruder \(ids 1 to 1\)/],
-    ["nozzle 9 of 9", { filamentNozzleMap: "9,1" }, /filamentNozzleMap entry 1 is nozzle 9, but the printer has 9 nozzles, so indexes must be below 9/],
+    ["nozzle 9 of 9", { filamentNozzleMap: "9,1" }, /filamentNozzleMap entry 1 is nozzle 9, but the printer has 9 nozzles\. Indexes are 0-based, so they run from 0 to 8/],
     ["a huge nozzle index", { filamentNozzleMap: "1,1000" }, /filamentNozzleMap entry 2 is nozzle 1000/],
   ])("refuses %s with a 400 that says which entry", (_label, patch, message) => {
     const err = refusal(() => parseNozzleManual({ ...h3c, ...patch }, 2, hw));
@@ -151,7 +151,7 @@ describe("parseNozzleManual range checks", () => {
   });
 
   it("accepts the last nozzle and the last extruder", () => {
-    expect(parseNozzleManual({ ...h3c, filamentNozzleMap: "0,8" }, 2, hw)?.nozzles).toEqual(["0", "8"]);
+    expect(parseNozzleManual({ ...h3c, filamentNozzleMap: "0,7" }, 2, hw)?.nozzles).toEqual(["0", "7"]);
     const twoExtruders = parseNozzleRack(
       { extruderNozzleCount: "1,4", extruderNozzleVolumeType: "Standard,High Flow,High Flow,High Flow,High Flow" },
       "bambu",
@@ -166,6 +166,49 @@ describe("parseNozzleManual range checks", () => {
     expect(() =>
       parseNozzleManual({ ...h3c, filamentNozzleMap: "5,0" }, 2, { rack: twoExtruders }),
     ).toThrow(AppError);
+  });
+});
+
+describe("parseNozzleManual nozzle index base (0-based, as the 02.09.02.65 CLI reads it)", () => {
+  it("refuses hotend 9 sent as 9 on an H3C rack of 9: the last index is 8", () => {
+    const err = refusal(() =>
+      parseNozzleManual({ ...h3c, filamentNozzleMap: "0,1,2,3,4,5,6,9", filamentExtruderMap: "1,1,1,1,1,1,1,1", filamentVolumeMap: "0,0,0,0,0,0,0,0" }, 8, hw),
+    );
+    expect(err.status).toBe(400);
+    expect(err.causeMessage).toMatch(/entry 8 is nozzle 9, but the printer has 9 nozzles\. Indexes are 0-based, so they run from 0 to 8/);
+  });
+
+  it("accepts hotend 9 as index 8, the last one on the rack", () => {
+    expect(
+      parseNozzleManual(
+        { ...h3c, filamentNozzleMap: "0,1,2,3,4,5,6,8", filamentExtruderMap: "1,1,1,1,1,1,1,1", filamentVolumeMap: "0,0,0,0,0,0,0,0" },
+        8,
+        hw,
+      )?.nozzles,
+    ).toEqual(["0", "1", "2", "3", "4", "5", "6", "8"]);
+  });
+
+  it("accepts the TPU285 slot as index 7, where a saved H3C project keeps it", () => {
+    // print-farm's app/h3c_project_settings.json: filament_nozzle_map ["5","7"]
+    // with extruder_nozzle_volume_type[7] = TPU285.
+    expect(H3C_VOLUME_TYPES[7]).toBe("TPU285");
+    expect(parseNozzleManual({ ...h3c, filamentNozzleMap: "5,7" }, 2, hw)?.nozzles).toEqual(["5", "7"]);
+  });
+
+  it("lets 8 through the range check, but on this rack index 8 is the 9th hotend, a Standard one", () => {
+    // A 1-based TPU slot (8) is in range, so it is not refused here. The CLI
+    // reads it as the 9th hotend, which is Standard, not the TPU285.
+    expect(H3C_VOLUME_TYPES[8]).toBe("Standard");
+    expect(parseNozzleManual({ ...h3c, filamentNozzleMap: "1,8" }, 2, hw)?.nozzles).toEqual(["1", "8"]);
+  });
+
+  it("passes the indexes to the CLI unchanged", () => {
+    const args = buildSliceArgs({
+      ...base,
+      settings,
+      nozzleManual: parseNozzleManual({ ...h3c, filamentNozzleMap: "8,7" }, 2, hw)!,
+    });
+    expect(args[args.indexOf("--filament-nozzle-map") + 1]).toBe("8,7");
   });
 });
 
@@ -194,25 +237,56 @@ describe("parseNozzleManual without nozzle data", () => {
     const printerProfile = {
       name: "Bambu Lab H3C 0.4 nozzle",
       extruder_nozzle_count: ["9"],
-      extruder_nozzle_volume_type: ["Standard", "TPU285"],
+      extruder_nozzle_volume_type: H3C_VOLUME_TYPES,
     };
-    expect(nozzleLayout(undefined, printerProfile)).toEqual({ counts: [9] });
-    expect(parseNozzleManual(h3c, 2, { printerProfile })?.nozzles).toEqual(["1", "8"]);
+    expect(nozzleLayout(undefined, printerProfile, "bambu")).toEqual(rack);
+    expect(parseNozzleManual(h3c, 2, { printerProfile, flavor: "bambu" })?.nozzles).toEqual(["1", "7"]);
     expect(
-      refusal(() => parseNozzleManual({ ...h3c, filamentNozzleMap: "1,9" }, 2, { printerProfile })).causeMessage,
-    ).toMatch(/below 9/);
-    expect(nozzleLayout(undefined, { name: "x", extruder_nozzle_count: "4;5", extruder_nozzle_volume_type: "Standard" })).toEqual({
-      counts: [4, 5],
+      refusal(() =>
+        parseNozzleManual({ ...h3c, filamentNozzleMap: "1,9" }, 2, { printerProfile, flavor: "bambu" }),
+      ).causeMessage,
+    ).toMatch(/from 0 to 8/);
+    expect(
+      nozzleLayout(
+        undefined,
+        { name: "x", extruder_nozzle_count: "1;2", extruder_nozzle_volume_type: "Standard,High Flow,High Flow" },
+        "bambu",
+      ).counts,
+    ).toEqual([1, 2]);
+  });
+
+  it("hands a rack read from the printer profile to the CLI as flags, which the CLI's guard needs", () => {
+    const fromProfile = nozzleLayout(
+      undefined,
+      { name: "Bambu Lab H3C 0.4 nozzle", extruder_nozzle_count: ["9"], extruder_nozzle_volume_type: H3C_VOLUME_TYPES },
+      "bambu",
+    );
+    const args = buildSliceArgs({
+      ...base,
+      settings,
+      nozzleManual: parseNozzleManual(h3c, 2, hw)!,
+      nozzleRack: fromProfile,
     });
+    const value = (flag: string) => args[args.indexOf(flag) + 1];
+    expect(value("--extruder-nozzle-count")).toBe("9");
+    expect(value("--extruder-nozzle-volume-type")).toBe(H3C_VOLUME_TYPES.join(","));
+  });
+
+  it("refuses a printer profile whose volume types do not add up to its nozzle count", () => {
+    const err = refusal(() =>
+      nozzleLayout(undefined, { name: "x", extruder_nozzle_count: ["9"], extruder_nozzle_volume_type: ["Standard"] }, "bambu"),
+    );
+    expect(err.status).toBe(400);
+    expect(err.causeMessage).toMatch(/printer profile's nozzle data is unusable/);
   });
 
   it("prefers the request's rack over the printer profile", () => {
-    expect(nozzleLayout(rack, { name: "x" })).toEqual({ counts: [9] });
+    expect(nozzleLayout(rack, { name: "x" })).toBe(rack);
   });
 
   it("refuses a printer profile whose nozzle count is not a whole number", () => {
     expect(() =>
-      nozzleLayout(undefined, { name: "x", extruder_nozzle_count: ["nine"], extruder_nozzle_volume_type: ["Standard"] }),
+      nozzleLayout(undefined, { name: "x", extruder_nozzle_count: ["nine"], extruder_nozzle_volume_type: ["Standard"] }, "bambu"),
     ).toThrow(AppError);
   });
 
@@ -229,7 +303,7 @@ describe("buildSliceArgs with Nozzle Manual", () => {
     const value = (flag: string) => args[args.indexOf(flag) + 1];
     expect(value("--filament-map")).toBe("1,1");
     expect(value("--filament-map-mode")).toBe("Nozzle Manual");
-    expect(value("--filament-nozzle-map")).toBe("1,8");
+    expect(value("--filament-nozzle-map")).toBe("1,7");
     expect(value("--filament-volume-map")).toBe("0,4");
     expect(args.filter((a) => a === "--filament-map-mode")).toHaveLength(1);
     expect(args).not.toContain("Manual");

@@ -108,8 +108,8 @@
                   },
                   "filamentNozzleMap": {
                     "type": "string",
-                    "example": "1,8",
-                    "description": "One hotend index per filament, below the printer's nozzle count, passed as --filament-nozzle-map (filament_nozzle_map). Same length as the filament profiles (optional, required with filamentMapMode)"
+                    "example": "0,7",
+                    "description": "One 0-based hotend index per filament, from 0 to the printer's nozzle count minus 1, counted across all extruders (H3C rack of 9: 0-8, the TPU285 hotend is 7). Passed as --filament-nozzle-map (filament_nozzle_map). Same length as the filament profiles (optional, required with filamentMapMode)"
                   },
                   "filamentVolumeMap": {
                     "type": "string",
@@ -273,8 +273,8 @@
                   },
                   "filamentNozzleMap": {
                     "type": "string",
-                    "example": "1,8",
-                    "description": "One hotend index per filament, below the printer's nozzle count, passed as --filament-nozzle-map (filament_nozzle_map). Same length as the filament profiles (optional, required with filamentMapMode)"
+                    "example": "0,7",
+                    "description": "One 0-based hotend index per filament, from 0 to the printer's nozzle count minus 1, counted across all extruders (H3C rack of 9: 0-8, the TPU285 hotend is 7). Passed as --filament-nozzle-map (filament_nozzle_map). Same length as the filament profiles (optional, required with filamentMapMode)"
                   },
                   "filamentVolumeMap": {
                     "type": "string",

@@ -45,7 +45,8 @@ export interface SlicingSettings {
   // is one 1-based extruder id per filament and becomes `--filament-map`: the
   // CLI has no `--filament-extruder-map` (src/BambuStudio.cpp, the Nozzle
   // Manual argv and the keys it requires). filamentNozzleMap becomes
-  // `--filament-nozzle-map`. filamentVolumeMap becomes `--filament-volume-map`,
+  // `--filament-nozzle-map`: one 0-based hotend index per filament, counted
+  // across every extruder's hotends (H3C: 0-8, the TPU285 hotend is 7). filamentVolumeMap becomes `--filament-volume-map`,
   // a NozzleVolumeType per filament (PrintConfig.hpp: 0 Standard, 4 TPU285).
   // Each list is comma-separated and the same length as the filament
   // profiles. The dual-nozzle filamentMap field above stays on mode Manual.
